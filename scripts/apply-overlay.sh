@@ -18,16 +18,16 @@ fi
 
 echo "Applying ZTE B860H board overlay into ${TARGET_DIR}..."
 rm -rf "${TARGET_DIR}/buildroot-external/board/zte" \
-       "${TARGET_DIR}/buildroot-external/package/rtl8189fs"
+       "${TARGET_DIR}/buildroot-external/package/zte-rtl8189fs"
 mkdir -p "${TARGET_DIR}/buildroot-external/board/zte" \
-         "${TARGET_DIR}/buildroot-external/package/rtl8189fs"
+         "${TARGET_DIR}/buildroot-external/package/zte-rtl8189fs"
 
 cp -a "${REPO_ROOT}/buildroot-external/board/zte/." "${TARGET_DIR}/buildroot-external/board/zte/"
-cp -a "${REPO_ROOT}/buildroot-external/package/rtl8189fs/." "${TARGET_DIR}/buildroot-external/package/rtl8189fs/"
+cp -a "${REPO_ROOT}/buildroot-external/package/zte-rtl8189fs/." "${TARGET_DIR}/buildroot-external/package/zte-rtl8189fs/"
 cp -a "${REPO_ROOT}/buildroot-external/configs/zte_b860h_defconfig" "${TARGET_DIR}/buildroot-external/configs/zte_b860h_defconfig"
 
 CONFIG_IN="${TARGET_DIR}/buildroot-external/Config.in"
-RTL8189FS_SOURCE='source "$BR2_EXTERNAL_HAOS_PATH/package/rtl8189fs/Config.in"'
+RTL8189FS_SOURCE='source "$BR2_EXTERNAL_HAOS_PATH/package/zte-rtl8189fs/Config.in"'
 if ! grep -Fqx "${RTL8189FS_SOURCE}" "${CONFIG_IN}"; then
   printf '%s\n' "${RTL8189FS_SOURCE}" >> "${CONFIG_IN}"
 fi

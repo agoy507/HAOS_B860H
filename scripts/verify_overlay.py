@@ -14,8 +14,8 @@ REQUIRED_FILES = [
     "scripts/build-local.sh",
     "scripts/verify_overlay.py",
     "buildroot-external/configs/zte_b860h_defconfig",
-    "buildroot-external/package/rtl8189fs/Config.in",
-    "buildroot-external/package/rtl8189fs/rtl8189fs.mk",
+    "buildroot-external/package/zte-rtl8189fs/Config.in",
+    "buildroot-external/package/zte-rtl8189fs/zte-rtl8189fs.mk",
     "buildroot-external/board/zte/b860h/meta",
     "buildroot-external/board/zte/b860h/aml_autoscript.cmd",
     "buildroot-external/board/zte/b860h/s905_autoscript.cmd",
@@ -60,7 +60,7 @@ def check_defconfig(errors):
     text = dc_path.read_text(encoding="utf-8")
     kv = parse_kv(dc_path)
 
-    for forbidden in ("odroid-c2", "odroid_c2", "OdroidC2", "HARDKERNEL_BOOT", "RPI_RF_MOD"):
+    for forbidden in ("odroid-c2", "odroid_c2", "OdroidC2", "HARDKERNEL_BOOT", "RPI_RF_MOD", "BR2_PACKAGE_RTL8189FS="):
         if forbidden in text:
             errors.append(f"Forbidden leftover reference '{forbidden}' in zte_b860h_defconfig")
 
@@ -69,7 +69,7 @@ def check_defconfig(errors):
         "BR2_LINUX_KERNEL_INTREE_DTS_NAME": "amlogic/meson-gxl-s905x-b860h",
         "BR2_TARGET_UBOOT_CUSTOM_VERSION_VALUE": "2026.04",
         "BR2_TARGET_UBOOT_BOARD_DEFCONFIG": "p212",
-        "BR2_PACKAGE_RTL8189FS": "y",
+        "BR2_PACKAGE_ZTE_RTL8189FS": "y",
         "BR2_PACKAGE_BLUETOOTH_RTL8723": "y",
         "BR2_PACKAGE_BLUEZ5_UTILS": "y",
         "BR2_PACKAGE_RTL8821CU": "y",
@@ -144,11 +144,11 @@ def check_wifi_bt_and_patch(errors):
         if sym not in kcfg:
             errors.append(f"kernel.config missing required option: {sym}")
 
-    mk = (ROOT / "buildroot-external/package/rtl8189fs/rtl8189fs.mk").read_text(encoding="utf-8")
+    mk = (ROOT / "buildroot-external/package/zte-rtl8189fs/zte-rtl8189fs.mk").read_text(encoding="utf-8")
     if "CONFIG_PLATFORM_AML_S905=y" in mk:
-        errors.append("rtl8189fs.mk must not enable CONFIG_PLATFORM_AML_S905=y")
-    if "RTL8189FS_LICENSE_FILES" in mk:
-        errors.append("rtl8189fs.mk must not set RTL8189FS_LICENSE_FILES (repo has no LICENSE file)")
+        errors.append("zte-rtl8189fs.mk must not enable CONFIG_PLATFORM_AML_S905=y")
+    if "ZTE_RTL8189FS_LICENSE_FILES" in mk:
+        errors.append("zte-rtl8189fs.mk must not set ZTE_RTL8189FS_LICENSE_FILES (repo has no LICENSE file)")
 
     patch_text = (
         ROOT / "buildroot-external/board/zte/b860h/patches/linux/0001-arm64-dts-amlogic-add-zte-b860h.patch"

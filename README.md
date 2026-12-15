@@ -16,7 +16,7 @@ Berdasarkan inspeksi langsung log hardware Armbian di `ArmbianPrintServer Bookwo
 - **Ethernet**: Amlogic S905X internal RMII (`CONFIG_DWMAC_MESON=y`, `CONFIG_MDIO_BUS_MUX_MESON_GXL=y`) aktif langsung di `eth0`.
 - **WiFi Onboard & USB**:
   - STB B860H pada image Armbian terdeteksi memakai chip SDIO **Realtek RTL8189FS / RTL8189FTV** (`8189fs.ko`, signature `0x88f1`) dengan pin reset SDIO `GPIODV_27` (`&sdio_pwrseq` sudah disesuaikan di DTS patch).
-  - Karena `rtl8189fs` tidak ada di mainline Linux 6.18, paket Buildroot out-of-tree `rtl8189fs` (`jwrdegoede/rtl8189ES_linux` commit `13bbdbc7`) sudah ditambahkan bersama `etc/modprobe.d/8189fs.conf` (`rtw_power_mgnt=0 rtw_enusbss=0`).
+  - Karena `rtl8189fs` tidak ada di mainline Linux 6.18, paket Buildroot out-of-tree `zte-rtl8189fs` (`jwrdegoede/rtl8189ES_linux` commit `13bbdbc7`) sudah ditambahkan bersama `etc/modprobe.d/8189fs.conf` (`rtw_power_mgnt=0 rtw_enusbss=0`).
   - Varian B860H lain dan dongle WiFi USB juga tercakup: `brcmfmac` + `CONFIG_BRCMFMAC_SDIO=y` (AP6212/AP6330), `r8723bs` (`CONFIG_RTL8723BS=m` + `modprobe.d/r8723bs.conf`), `rtl8xxxu`, `rtw88`, `rtw89`, `rtl8821cu`, `rtl88x2bu`, serta firmware `linux-firmware`.
 - **Bluetooth**:
   - Di varian B860H yang memakai chip RTL8189FTV, modul tersebut umumnya WiFi-only (pada log Armbian `hci_uart_bcm` mengalami timeout `0xfc18` karena tidak ada chip BT Broadcom di UART).

@@ -1,6 +1,0 @@
-config BR2_PACKAGE_RTL8189FS
-	tristate "Realtek RTL8189FS/FTV SDIO WiFi"
-	depends on BR2_LINUX_KERNEL
-	help
-	  Out-of-tree SDIO WiFi driver (8189fs.ko) for Realtek RTL8189FS /
-	  RTL8189FTV chips used on ZTE B860H and similar Amlogic TV boxes.

@@ -1,0 +1,7 @@
+config BR2_PACKAGE_ZTE_RTL8189FS
+	bool "Realtek RTL8189FS/FTV SDIO WiFi (Linux 6.18+)"
+	depends on BR2_LINUX_KERNEL
+	help
+	  Out-of-tree SDIO WiFi driver (8189fs.ko) for Realtek RTL8189FS /
+	  RTL8189FTV chips used on ZTE B860H, pinned to a Linux 6.18-compatible
+	  jwrdegoede/rtl8189ES_linux commit.
