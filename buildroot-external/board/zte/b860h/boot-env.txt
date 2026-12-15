@@ -1,0 +1,2 @@
+# Optional device tree overlays (place .dtbo files in overlays/ on hassos-boot)
+#overlays=

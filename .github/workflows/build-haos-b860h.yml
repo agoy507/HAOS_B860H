@@ -1,0 +1,60 @@
+name: Build HAOS for ZTE B860H
+
+on:
+  workflow_dispatch:
+    inputs:
+      haos_ref:
+        description: "home-assistant/operating-system tag or branch"
+        required: false
+        default: "18.5"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+
+    steps:
+      - name: Free disk space on runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          docker system prune -af
+          df -h
+
+      - name: Checkout overlay repository
+        uses: actions/checkout@v4
+
+      - name: Verify overlay consistency
+        run: python3 scripts/verify_overlay.py
+
+      - name: Restore Buildroot download and ccache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/hassos-cache/dl
+            ~/hassos-cache/cc
+          key: haos-b860h-${{ inputs.haos_ref || '18.5' }}-${{ hashFiles('buildroot-external/**') }}
+          restore-keys: |
+            haos-b860h-${{ inputs.haos_ref || '18.5' }}-
+
+      - name: Clone upstream HAOS and apply ZTE B860H overlay
+        run: bash scripts/apply-overlay.sh operating-system "${{ inputs.haos_ref || '18.5' }}"
+
+      - name: Build HAOS zte_b860h image
+        run: |
+          cd operating-system
+          ./scripts/enter.sh make zte_b860h
+
+      - name: Prepare release artifacts and checksums
+        run: |
+          mkdir -p dist
+          cp operating-system/output/images/haos_zte-b860h-*.img.xz dist/
+          cp operating-system/output/images/haos_zte-b860h-*.raucb dist/
+          (cd dist && sha256sum haos_zte-b860h-* > SHA256SUMS)
+          ls -lh dist
+
+      - name: Upload HAOS B860H artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: haos-zte-b860h-${{ inputs.haos_ref || '18.5' }}
+          path: dist/*
+          retention-days: 14

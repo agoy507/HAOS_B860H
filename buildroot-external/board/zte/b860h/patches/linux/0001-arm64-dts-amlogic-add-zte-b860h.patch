@@ -1,0 +1,37 @@
+From: haos-b860h <haos-b860h@local>
+Subject: [PATCH] arm64: dts: amlogic: add ZTE ZXV10 B860H
+
+Add device tree for ZTE ZXV10 B860H (Amlogic S905X / P212-based) with
+the B860H SDIO WiFi reset GPIO (GPIODV_27 instead of GPIOX_6).
+
+--- a/arch/arm64/boot/dts/amlogic/Makefile
++++ b/arch/arm64/boot/dts/amlogic/Makefile
+@@ -68,6 +68,7 @@
+ dtb-$(CONFIG_ARCH_MESON) += meson-gxl-s905x-libretech-cc-v2.dtb
+ dtb-$(CONFIG_ARCH_MESON) += meson-gxl-s905x-libretech-cc.dtb
+ dtb-$(CONFIG_ARCH_MESON) += meson-gxl-s905x-nexbox-a95x.dtb
++dtb-$(CONFIG_ARCH_MESON) += meson-gxl-s905x-b860h.dtb
+ dtb-$(CONFIG_ARCH_MESON) += meson-gxl-s905x-p212.dtb
+ dtb-$(CONFIG_ARCH_MESON) += meson-gxl-s905x-vero4k.dtb
+ dtb-$(CONFIG_ARCH_MESON) += meson-gxlx-s905l-p271.dtb
+--- /dev/null
++++ b/arch/arm64/boot/dts/amlogic/meson-gxl-s905x-b860h.dts
+@@ -0,0 +1,18 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Device Tree for ZTE ZXV10 B860H (Amlogic S905X)
++ *
++ * Based on meson-gxl-s905x-p212.dts with the B860H SDIO WiFi power-sequence
++ * reset GPIO (GPIODV_27 instead of GPIOX_6), verified against b860h-5.10.dtb.
++ */
++
++#include "meson-gxl-s905x-p212.dts"
++
++/ {
++	compatible = "zte,b860h", "amlogic,p212", "amlogic,s905x", "amlogic,meson-gxl";
++	model = "ZTE ZXV10 B860H";
++};
++
++&sdio_pwrseq {
++	reset-gpios = <&gpio GPIODV_27 GPIO_ACTIVE_LOW>;
++};
