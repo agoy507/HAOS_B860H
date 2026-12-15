@@ -1,6 +1,13 @@
 name: Build HAOS for ZTE B860H
 
 on:
+  push:
+    branches:
+      - main
+    paths:
+      - "buildroot-external/**"
+      - "scripts/**"
+      - ".github/workflows/build-haos-b860h.yml"
   workflow_dispatch:
     inputs:
       haos_ref:
@@ -16,8 +23,9 @@ jobs:
     steps:
       - name: Free disk space on runner
         run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/.ghcup
           docker system prune -af
+          mkdir -p ~/hassos-cache/dl ~/hassos-cache/cc
           df -h
 
       - name: Checkout overlay repository
