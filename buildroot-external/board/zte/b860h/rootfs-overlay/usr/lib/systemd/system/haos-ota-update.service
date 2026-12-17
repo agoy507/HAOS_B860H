@@ -1,0 +1,9 @@
+[Unit]
+Description=ZTE B860H Automatic RAUC OTA Update
+After=network-online.target time-sync.target mnt-data.mount mnt-boot.mount rauc.service
+Wants=network-online.target mnt-boot.mount
+RequiresMountsFor=/mnt/data /mnt/boot
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/haos-ota-update auto

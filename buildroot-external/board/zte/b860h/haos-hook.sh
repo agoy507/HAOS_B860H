@@ -19,6 +19,7 @@ function haos_pre_image() {
     fi
     cp "${BOARD_DIR}/boot-env.txt" "${BOOT_DATA}/haos-config.txt"
     cp "${BOARD_DIR}/cmdline.txt" "${BOOT_DATA}/cmdline.txt"
+    cp "${BOARD_DIR}/haos-ota.txt" "${BOOT_DATA}/haos-ota.txt"
 }
 
 function haos_post_image() {

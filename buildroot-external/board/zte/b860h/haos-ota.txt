@@ -1,0 +1,5 @@
+# ZTE B860H Automatic OTA Configuration
+# Edit on /mnt/boot/haos-ota.txt (or FAT32 hassos-boot partition) to customize.
+OTA_ENABLED=true
+OTA_MANIFEST_URL=https://github.com/agoy507/HAOS_B860H/releases/latest/download/latest.json
+OTA_AUTO_REBOOT=true

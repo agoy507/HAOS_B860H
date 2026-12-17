@@ -1,4 +1,4 @@
-name: Build HAOS for ZTE B860H
+name: HAOS B860H Auto-Build & OTA Server
 
 on:
   push:
@@ -9,18 +9,26 @@ on:
       - "ota/**"
       - "scripts/**"
       - ".github/workflows/build-haos-b860h.yml"
+  schedule:
+    # Weekly check every Sunday 19:00 UTC (Monday 02:00 WIB) for new upstream HAOS releases
+    - cron: "0 19 * * 0"
   workflow_dispatch:
     inputs:
       haos_ref:
-        description: "home-assistant/operating-system tag or branch"
+        description: "Upstream home-assistant/operating-system tag (blank = auto-detect latest stable)"
         required: false
-        default: "18.5"
+        default: ""
       version_suffix:
-        description: "Optional VERSION_SUFFIX for OTA releases (e.g. 1 -> 18.5.1)"
+        description: "Optional VERSION_SUFFIX (e.g. 1 -> 18.5.1; blank = auto on push rebuild)"
         required: false
         default: ""
       publish_release:
-        description: "Publish .img.xz and .raucb to GitHub Releases"
+        description: "Publish .img.xz, .raucb, and latest.json to GitHub Releases"
+        type: boolean
+        required: false
+        default: true
+      force_build:
+        description: "Force build even if a release for this upstream tag already exists"
         type: boolean
         required: false
         default: false
@@ -33,8 +41,102 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: haos-b860h-build
+  cancel-in-progress: false
+
 jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      should_build: ${{ steps.plan.outputs.should_build }}
+      haos_ref: ${{ steps.plan.outputs.haos_ref }}
+      version_suffix: ${{ steps.plan.outputs.version_suffix }}
+      full_version: ${{ steps.plan.outputs.full_version }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+      publish_release: ${{ steps.plan.outputs.publish_release }}
+
+    steps:
+      - name: Checkout overlay repository
+        uses: actions/checkout@v4
+
+      - name: Verify overlay consistency
+        run: python3 scripts/verify_overlay.py
+
+      - name: Determine upstream HAOS version & OTA release tag
+        id: plan
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_REF: ${{ inputs.haos_ref }}
+          INPUT_SUFFIX: ${{ inputs.version_suffix }}
+          INPUT_PUBLISH: ${{ inputs.publish_release }}
+          INPUT_FORCE: ${{ inputs.force_build }}
+          HAS_KEY: ${{ secrets.RAUC_KEY_PEM != '' }}
+          ALLOW_EPHEMERAL: ${{ inputs.allow_ephemeral_key || 'false' }}
+        run: |
+          set -euo pipefail
+
+          if [ "${HAS_KEY}" != "true" ] && [ "${ALLOW_EPHEMERAL}" != "true" ]; then
+            echo "::error::RAUC_KEY_PEM secret is not set. Add RAUC_KEY_PEM in Repo Settings -> Secrets and variables -> Actions." >&2
+            exit 1
+          fi
+
+          if [ -n "${INPUT_REF}" ]; then
+            HAOS_REF="${INPUT_REF}"
+          else
+            HAOS_REF="$(curl -fsSL -H 'User-Agent: haos-b860h-ci' https://api.github.com/repos/home-assistant/operating-system/releases/latest | jq -r '.tag_name')"
+          fi
+
+          if [ -z "${HAOS_REF}" ] || [ "${HAOS_REF}" = "null" ]; then
+            echo "ERROR: Could not resolve upstream HAOS release tag." >&2
+            exit 1
+          fi
+
+          EXISTING_TAGS="$(gh release list --repo "${GITHUB_REPOSITORY}" --limit 100 --json tagName -q '.[].tagName' || true)"
+
+          SHOULD_BUILD="true"
+          VERSION_SUFFIX="${INPUT_SUFFIX}"
+
+          if [ "${EVENT_NAME}" = "schedule" ] && [ "${INPUT_FORCE}" != "true" ]; then
+            if printf '%s\n' "${EXISTING_TAGS}" | grep -Eq "^v?${HAOS_REF}(\.[0-9]+)?$"; then
+              echo "Upstream HAOS ${HAOS_REF} is already built & released in ${GITHUB_REPOSITORY}; skipping scheduled build."
+              SHOULD_BUILD="false"
+            fi
+          elif [ "${EVENT_NAME}" = "push" ] && [ -z "${VERSION_SUFFIX}" ]; then
+            if printf '%s\n' "${EXISTING_TAGS}" | grep -Fxq "v${HAOS_REF}"; then
+              n=1
+              while printf '%s\n' "${EXISTING_TAGS}" | grep -Fxq "v${HAOS_REF}.${n}"; do
+                n=$((n + 1))
+              done
+              VERSION_SUFFIX="${n}"
+              echo "Release v${HAOS_REF} already exists; auto-bumping VERSION_SUFFIX=${VERSION_SUFFIX}"
+            fi
+          fi
+
+          FULL_VERSION="${HAOS_REF}"
+          if [ -n "${VERSION_SUFFIX}" ]; then
+            FULL_VERSION="${HAOS_REF}.${VERSION_SUFFIX}"
+          fi
+          RELEASE_TAG="v${FULL_VERSION}"
+
+          PUBLISH_RELEASE="true"
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && [ "${INPUT_PUBLISH}" = "false" ]; then
+            PUBLISH_RELEASE="false"
+          fi
+
+          echo "should_build=${SHOULD_BUILD}" >> "${GITHUB_OUTPUT}"
+          echo "haos_ref=${HAOS_REF}" >> "${GITHUB_OUTPUT}"
+          echo "version_suffix=${VERSION_SUFFIX}" >> "${GITHUB_OUTPUT}"
+          echo "full_version=${FULL_VERSION}" >> "${GITHUB_OUTPUT}"
+          echo "release_tag=${RELEASE_TAG}" >> "${GITHUB_OUTPUT}"
+          echo "publish_release=${PUBLISH_RELEASE}" >> "${GITHUB_OUTPUT}"
+
+          echo "Planned build: should_build=${SHOULD_BUILD}, haos_ref=${HAOS_REF}, full_version=${FULL_VERSION}, release_tag=${RELEASE_TAG}, publish=${PUBLISH_RELEASE}"
+
   build:
+    needs: prepare
+    if: ${{ needs.prepare.outputs.should_build == 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 300
 
@@ -49,21 +151,19 @@ jobs:
       - name: Checkout overlay repository
         uses: actions/checkout@v4
 
-      - name: Verify overlay consistency
-        run: python3 scripts/verify_overlay.py
-
       - name: Restore Buildroot download and ccache
         uses: actions/cache@v4
         with:
           path: |
             ~/hassos-cache/dl
             ~/hassos-cache/cc
-          key: haos-b860h-${{ inputs.haos_ref || '18.5' }}-${{ hashFiles('buildroot-external/**') }}
+          key: haos-b860h-${{ needs.prepare.outputs.haos_ref }}-${{ hashFiles('buildroot-external/**') }}
           restore-keys: |
-            haos-b860h-${{ inputs.haos_ref || '18.5' }}-
+            haos-b860h-${{ needs.prepare.outputs.haos_ref }}-
+            haos-b860h-
 
       - name: Clone upstream HAOS and apply ZTE B860H overlay
-        run: bash scripts/apply-overlay.sh operating-system "${{ inputs.haos_ref || '18.5' }}"
+        run: bash scripts/apply-overlay.sh operating-system "${{ needs.prepare.outputs.haos_ref }}"
 
       - name: Configure persistent RAUC OTA signing keys
         env:
@@ -93,20 +193,20 @@ jobs:
             echo "Persistent RAUC signing key verified:"
             openssl x509 -in operating-system/cert.pem -noout -subject -fingerprint -sha256
           elif [ "${ALLOW_EPHEMERAL}" = "true" ]; then
-            echo "::warning::RAUC_KEY_PEM secret is not set; using ephemeral self-signed key (future .raucb updates will NOT verify against this build)."
+            echo "::warning::RAUC_KEY_PEM secret is not set; using ephemeral self-signed key."
           else
-            echo "::error::RAUC_KEY_PEM secret is not set. Add RAUC_KEY_PEM (and optionally RAUC_CERT_PEM) in Repo Settings -> Secrets and variables -> Actions, then re-run." >&2
+            echo "::error::RAUC_KEY_PEM secret is not set." >&2
             exit 1
           fi
 
-      - name: Apply optional VERSION_SUFFIX for OTA version bump
+      - name: Apply VERSION_SUFFIX when set
         env:
-          VERSION_SUFFIX: ${{ inputs.version_suffix || '' }}
+          VERSION_SUFFIX: ${{ needs.prepare.outputs.version_suffix }}
         run: |
           if [ -n "${VERSION_SUFFIX}" ]; then
             sed -i "s/^VERSION_SUFFIX=.*/VERSION_SUFFIX=\"${VERSION_SUFFIX}\"/" operating-system/buildroot-external/meta
-            grep '^VERSION_' operating-system/buildroot-external/meta
           fi
+          grep '^VERSION_' operating-system/buildroot-external/meta
 
       - name: Build HAOS zte_b860h image
         run: |
@@ -117,34 +217,69 @@ jobs:
         if: always()
         run: rm -f operating-system/key.pem operating-system/cert.pem
 
-      - name: Prepare release artifacts and checksums
+      - name: Prepare release artifacts, fixed OTA bundle, and latest.json
+        env:
+          HAOS_REF: ${{ needs.prepare.outputs.haos_ref }}
+          FULL_VERSION: ${{ needs.prepare.outputs.full_version }}
+          RELEASE_TAG: ${{ needs.prepare.outputs.release_tag }}
         run: |
+          set -euo pipefail
           mkdir -p dist
-          cp operating-system/output/images/haos_zte-b860h-*.img.xz dist/
-          cp operating-system/output/images/haos_zte-b860h-*.raucb dist/
-          (cd dist && sha256sum haos_zte-b860h-* > SHA256SUMS)
+          IMG_PATH="$(ls operating-system/output/images/haos_zte-b860h-*.img.xz | head -n1)"
+          RAUCB_PATH="$(ls operating-system/output/images/haos_zte-b860h-*.raucb | head -n1)"
+
+          cp "${IMG_PATH}" dist/
+          cp "${RAUCB_PATH}" dist/
+          cp "${RAUCB_PATH}" dist/haos_zte-b860h-latest.raucb
+
+          RAUCB_SHA256="$(sha256sum dist/haos_zte-b860h-latest.raucb | awk '{print $1}')"
+          RAUCB_BASENAME="$(basename "${RAUCB_PATH}")"
+          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          jq -n \
+            --arg version "${FULL_VERSION}" \
+            --arg tag "${RELEASE_TAG}" \
+            --arg haos_upstream "${HAOS_REF}" \
+            --arg board "zte-b860h" \
+            --arg raucb_file "${RAUCB_BASENAME}" \
+            --arg raucb_url "https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/haos_zte-b860h-latest.raucb" \
+            --arg sha256 "${RAUCB_SHA256}" \
+            --arg built_at "${BUILT_AT}" \
+            '{
+              version: $version,
+              tag: $tag,
+              haos_upstream: $haos_upstream,
+              board: $board,
+              raucb_file: $raucb_file,
+              raucb_url: $raucb_url,
+              sha256: $sha256,
+              built_at: $built_at
+            }' > dist/latest.json
+
+          (cd dist && sha256sum haos_zte-b860h-* latest.json > SHA256SUMS)
+          cat dist/latest.json
           ls -lh dist
 
       - name: Upload HAOS B860H artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: haos-zte-b860h-${{ inputs.haos_ref || '18.5' }}${{ inputs.version_suffix && format('.{0}', inputs.version_suffix) || '' }}
+          name: haos-zte-b860h-${{ needs.prepare.outputs.full_version }}
           path: dist/*
           retention-days: 14
 
-      - name: Publish GitHub Release for OTA download
-        if: ${{ inputs.publish_release == true }}
+      - name: Publish GitHub Release OTA Server
+        if: ${{ needs.prepare.outputs.publish_release == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          HAOS_REF: ${{ inputs.haos_ref || '18.5' }}
-          VERSION_SUFFIX: ${{ inputs.version_suffix || '' }}
+          TAG: ${{ needs.prepare.outputs.release_tag }}
+          FULL_VERSION: ${{ needs.prepare.outputs.full_version }}
         run: |
-          TAG="v${HAOS_REF}"
-          if [ -n "${VERSION_SUFFIX}" ]; then
-            TAG="${TAG}.${VERSION_SUFFIX}"
-          fi
+          set -euo pipefail
+          NOTES="Custom HAOS ${FULL_VERSION} for ZTE ZXV10 B860H (MBR SD/USB + RAUC OTA).
+
+          Locked OTA URL: https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/haos_zte-b860h-latest.raucb"
           if gh release view "${TAG}" >/dev/null 2>&1; then
             gh release upload "${TAG}" dist/* --clobber
           else
-            gh release create "${TAG}" dist/* --title "HAOS ZTE B860H ${TAG#v}" --notes "Custom HAOS ${TAG#v} build for ZTE ZXV10 B860H (MBR SD/USB + RAUC OTA)."
+            gh release create "${TAG}" dist/* --latest --title "HAOS ZTE B860H ${FULL_VERSION}" --notes "${NOTES}"
           fi

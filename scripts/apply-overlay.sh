@@ -26,6 +26,26 @@ cp -a "${REPO_ROOT}/buildroot-external/board/zte/." "${TARGET_DIR}/buildroot-ext
 cp -a "${REPO_ROOT}/buildroot-external/package/zte-rtl8189fs/." "${TARGET_DIR}/buildroot-external/package/zte-rtl8189fs/"
 cp -a "${REPO_ROOT}/buildroot-external/configs/zte_b860h_defconfig" "${TARGET_DIR}/buildroot-external/configs/zte_b860h_defconfig"
 
+# Sync kernel & U-Boot versions from upstream odroid_c2_defconfig when tracking newer HAOS releases
+UPSTREAM_DC="${TARGET_DIR}/buildroot-external/configs/odroid_c2_defconfig"
+TARGET_DC="${TARGET_DIR}/buildroot-external/configs/zte_b860h_defconfig"
+if [[ -f "${UPSTREAM_DC}" ]]; then
+  UP_KVER="$(sed -n 's/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE="\([^"]*\)"/\1/p' "${UPSTREAM_DC}" | head -n1)"
+  UP_UBOOT="$(sed -n 's/^BR2_TARGET_UBOOT_CUSTOM_VERSION_VALUE="\([^"]*\)"/\1/p' "${UPSTREAM_DC}" | head -n1)"
+  UP_KDIR="$(grep -oE 'kernel/v[0-9]+\.[0-9]+\.y' "${UPSTREAM_DC}" | head -n1 || true)"
+
+  if [[ -n "${UP_KVER}" ]]; then
+    sed -i "s/^BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE=.*/BR2_LINUX_KERNEL_CUSTOM_VERSION_VALUE=\"${UP_KVER}\"/" "${TARGET_DC}"
+  fi
+  if [[ -n "${UP_KDIR}" && -d "${TARGET_DIR}/buildroot-external/${UP_KDIR}" ]]; then
+    sed -i "s|kernel/v[0-9]\+\.[0-9]\+\.y|${UP_KDIR}|g" "${TARGET_DC}"
+  fi
+  if [[ -n "${UP_UBOOT}" ]]; then
+    sed -i "s/^BR2_TARGET_UBOOT_CUSTOM_VERSION_VALUE=.*/BR2_TARGET_UBOOT_CUSTOM_VERSION_VALUE=\"${UP_UBOOT}\"/" "${TARGET_DC}"
+  fi
+  echo "Synced upstream versions: kernel=${UP_KVER:-unchanged} (${UP_KDIR:-unchanged}), u-boot=${UP_UBOOT:-unchanged}"
+fi
+
 CONFIG_IN="${TARGET_DIR}/buildroot-external/Config.in"
 RTL8189FS_SOURCE='source "$BR2_EXTERNAL_HAOS_PATH/package/zte-rtl8189fs/Config.in"'
 if ! grep -Fqx "${RTL8189FS_SOURCE}" "${CONFIG_IN}"; then

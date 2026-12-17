@@ -27,9 +27,13 @@ REQUIRED_FILES = [
     "buildroot-external/board/zte/b860h/kernel.config",
     "buildroot-external/board/zte/b860h/boot-env.txt",
     "buildroot-external/board/zte/b860h/cmdline.txt",
+    "buildroot-external/board/zte/b860h/haos-ota.txt",
     "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/modprobe.d/8189fs.conf",
     "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/modprobe.d/r8723bs.conf",
     "buildroot-external/board/zte/b860h/rootfs-overlay/usr/sbin/haos-ota-update",
+    "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/systemd/system/haos-ota-update.service",
+    "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/systemd/system/haos-ota-update.timer",
+    "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/systemd/system-preset/80-haos-ota.preset",
     "buildroot-external/board/zte/b860h/patches/linux/0001-arm64-dts-amlogic-add-zte-b860h.patch",
 ]
 
@@ -83,6 +87,8 @@ def check_defconfig(errors):
         "BR2_PACKAGE_BLUEZ5_UTILS": "y",
         "BR2_PACKAGE_RAUC": "y",
         "BR2_PACKAGE_RAUC_NETWORK": "y",
+        "BR2_PACKAGE_JQ": "y",
+        "BR2_PACKAGE_LIBCURL_CURL": "y",
         "BR2_PACKAGE_RTL8821CU": "y",
         "BR2_PACKAGE_RTL88X2BU": "y",
         "BR2_PACKAGE_HASSIO_ARCH": "aarch64",
@@ -144,10 +150,35 @@ def check_ota_and_workflow(errors):
     if "PRIVATE KEY" in cert:
         errors.append("ota/ota-cert.pem must NEVER contain a private key")
 
+    ota_txt = parse_kv(ROOT / "buildroot-external/board/zte/b860h/haos-ota.txt")
+    if not ota_txt.get("OTA_MANIFEST_URL", "").startswith("https://github.com/agoy507/HAOS_B860H/releases/latest/download/"):
+        errors.append("haos-ota.txt must lock OTA_MANIFEST_URL to GitHub releases/latest/download/")
+
+    hook = (ROOT / "buildroot-external/board/zte/b860h/haos-hook.sh").read_text(encoding="utf-8")
+    if "haos-ota.txt" not in hook:
+        errors.append("haos-hook.sh must copy haos-ota.txt into BOOT_DATA")
+
+    updater = (ROOT / "buildroot-external/board/zte/b860h/rootfs-overlay/usr/sbin/haos-ota-update").read_text(encoding="utf-8")
+    if "/mnt/data/.ota-tmp" not in updater:
+        errors.append("haos-ota-update must download bundles to /mnt/data/.ota-tmp (not 16MB zram /tmp)")
+    if "/tmp/" in updater:
+        errors.append("haos-ota-update must not use /tmp/ for large downloads")
+
+    preset = (ROOT / "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/systemd/system-preset/80-haos-ota.preset").read_text(encoding="utf-8")
+    if "enable haos-ota-update.timer" not in preset:
+        errors.append("80-haos-ota.preset must enable haos-ota-update.timer")
+
     wf = (ROOT / ".github/workflows/build-haos-b860h.yml").read_text(encoding="utf-8")
-    for marker in ("secrets.RAUC_KEY_PEM", "secrets.RAUC_CERT_PEM", "ota/ota-cert.pem"):
+    for marker in (
+        "secrets.RAUC_KEY_PEM",
+        "secrets.RAUC_CERT_PEM",
+        "ota/ota-cert.pem",
+        "haos_zte-b860h-latest.raucb",
+        "latest.json",
+        "schedule:",
+    ):
         if marker not in wf:
-            errors.append(f"Workflow missing OTA key handling marker: {marker}")
+            errors.append(f"Workflow missing OTA server/key marker: {marker}")
 
     gi = (ROOT / ".gitignore").read_text(encoding="utf-8")
     if ".ota-keys/" not in gi:

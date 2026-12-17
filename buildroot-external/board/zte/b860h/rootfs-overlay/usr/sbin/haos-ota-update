@@ -1,30 +1,59 @@
 #!/bin/sh
 set -eu
 
+DEFAULT_MANIFEST_URL="https://github.com/agoy507/HAOS_B860H/releases/latest/download/latest.json"
+BOOT_CONF="/mnt/boot/haos-ota.txt"
+DATA_TMP_DIR="/mnt/data/.ota-tmp"
+PENDING_FILE="/mnt/data/.ota-pending-version"
+
+OTA_ENABLED="true"
+OTA_MANIFEST_URL="${DEFAULT_MANIFEST_URL}"
+OTA_AUTO_REBOOT="true"
+
 usage() {
     cat <<'EOF'
 Usage:
-  haos-ota-update status              Show current RAUC slot and bootloader status
-  haos-ota-update <file-or-https-url> Install a .raucb OTA update bundle to the inactive slot
+  haos-ota-update                  Check locked GitHub OTA server and install if newer
+  haos-ota-update latest           Same as above (install from latest GitHub Release)
+  haos-ota-update check            Compare installed OS version against latest GitHub Release
+  haos-ota-update auto             Run unattended OTA check/install (used by systemd timer)
+  haos-ota-update status           Show installed version, OTA config, and RAUC slot status
+  haos-ota-update <file-or-url>    Install a specific local .raucb file or HTTPS URL
 EOF
 }
 
-if [ "$#" -ne 1 ]; then
-    usage
-    exit 1
-fi
+load_ota_config() {
+    if [ -f "${BOOT_CONF}" ]; then
+        val_enabled="$(grep -E '^OTA_ENABLED=' "${BOOT_CONF}" | tail -n1 | cut -d= -f2- | tr -d '\r"' || true)"
+        val_url="$(grep -E '^OTA_MANIFEST_URL=' "${BOOT_CONF}" | tail -n1 | cut -d= -f2- | tr -d '\r"' || true)"
+        val_reboot="$(grep -E '^OTA_AUTO_REBOOT=' "${BOOT_CONF}" | tail -n1 | cut -d= -f2- | tr -d '\r"' || true)"
+        [ -n "${val_enabled}" ] && OTA_ENABLED="${val_enabled}"
+        [ -n "${val_url}" ] && OTA_MANIFEST_URL="${val_url}"
+        [ -n "${val_reboot}" ] && OTA_AUTO_REBOOT="${val_reboot}"
+    fi
+}
 
-case "$1" in
-    -h|--help)
-        usage
-        exit 0
-        ;;
-    status)
-        exec rauc status --detailed
-        ;;
-esac
+get_local_version() {
+    grep -E '^VERSION_ID=' /usr/lib/os-release | head -n1 | cut -d= -f2- | tr -d '\r"'
+}
 
-SRC="$1"
+# Returns 0 if $1 > $2 (dot-separated numeric version comparison), 1 otherwise.
+ver_gt() {
+    awk -v a="$1" -v b="$2" '
+    BEGIN {
+        n = split(a, va, ".")
+        m = split(b, vb, ".")
+        max = (n > m ? n : m)
+        for (i = 1; i <= max; i++) {
+            xa = (i <= n && va[i] ~ /^[0-9]+$/) ? int(va[i]) : 0
+            xb = (i <= m && vb[i] ~ /^[0-9]+$/) ? int(vb[i]) : 0
+            if (xa > xb) exit 0
+            if (xa < xb) exit 1
+        }
+        exit 1
+    }'
+}
+
 TMP_BUNDLE=""
 cleanup() {
     if [ -n "${TMP_BUNDLE}" ] && [ -f "${TMP_BUNDLE}" ]; then
@@ -33,30 +62,135 @@ cleanup() {
 }
 trap cleanup EXIT
 
-case "${SRC}" in
+fetch_manifest() {
+    curl -fsSL --retry 3 --connect-timeout 15 --max-time 60 "${OTA_MANIFEST_URL}"
+}
+
+install_bundle() {
+    BUNDLE="$1"
+    EXPECTED_SHA="${2:-}"
+
+    if [ -n "${EXPECTED_SHA}" ]; then
+        echo "Verifying SHA-256 checksum..."
+        ACTUAL_SHA="$(sha256sum "${BUNDLE}" | awk '{print $1}')"
+        if [ "${ACTUAL_SHA}" != "${EXPECTED_SHA}" ]; then
+            echo "ERROR: SHA-256 mismatch! expected=${EXPECTED_SHA} actual=${ACTUAL_SHA}" >&2
+            return 1
+        fi
+    fi
+
+    echo "Verifying RAUC signature and metadata..."
+    rauc info "${BUNDLE}"
+
+    echo "Installing OTA bundle to inactive slot..."
+    rauc install "${BUNDLE}"
+}
+
+download_and_install_url() {
+    URL="$1"
+    EXPECTED_SHA="${2:-}"
+    mkdir -p "${DATA_TMP_DIR}"
+    TMP_BUNDLE="${DATA_TMP_DIR}/update.raucb"
+    rm -f "${TMP_BUNDLE}"
+
+    echo "Downloading OTA bundle from ${URL}..."
+    curl -fSL --retry 3 --connect-timeout 15 --max-time 900 -o "${TMP_BUNDLE}" "${URL}"
+    install_bundle "${TMP_BUNDLE}" "${EXPECTED_SHA}"
+}
+
+run_manifest_ota() {
+    MODE="$1" # auto | manual | check
+    LOCAL_VER="$(get_local_version)"
+    MANIFEST_JSON="$(fetch_manifest)"
+
+    REMOTE_VER="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.version // empty')"
+    REMOTE_URL="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.raucb_url // empty')"
+    REMOTE_SHA="$(printf '%s' "${MANIFEST_JSON}" | jq -r '.sha256 // empty')"
+
+    if [ -z "${REMOTE_VER}" ] || [ -z "${REMOTE_URL}" ]; then
+        echo "ERROR: Invalid OTA manifest from ${OTA_MANIFEST_URL}" >&2
+        return 1
+    fi
+
+    echo "Installed OS version: ${LOCAL_VER}"
+    echo "Latest server version: ${REMOTE_VER}"
+
+    if ! ver_gt "${REMOTE_VER}" "${LOCAL_VER}"; then
+        echo "System is already up to date."
+        rm -f "${PENDING_FILE}" || true
+        return 0
+    fi
+
+    if [ "${MODE}" = "check" ]; then
+        echo "Update available: ${LOCAL_VER} -> ${REMOTE_VER}"
+        echo "Bundle URL: ${REMOTE_URL}"
+        return 0
+    fi
+
+    if [ "${MODE}" = "auto" ] && [ -f "${PENDING_FILE}" ]; then
+        PENDING_VER="$(cat "${PENDING_FILE}" 2>/dev/null || true)"
+        if [ "${PENDING_VER}" = "${REMOTE_VER}" ]; then
+            echo "Version ${REMOTE_VER} is already installed to inactive slot, awaiting reboot."
+            return 0
+        fi
+    fi
+
+    download_and_install_url "${REMOTE_URL}" "${REMOTE_SHA}"
+    printf '%s\n' "${REMOTE_VER}" > "${PENDING_FILE}"
+
+    echo ""
+    echo "OTA ${REMOTE_VER} installed successfully."
+    rauc status
+
+    if [ "${MODE}" = "auto" ] && [ "${OTA_AUTO_REBOOT}" = "true" ]; then
+        echo "OTA_AUTO_REBOOT=true; rebooting into updated slot in 10s..."
+        sleep 10
+        systemctl reboot
+    elif [ "${MODE}" = "manual" ]; then
+        echo "Run 'reboot' to switch to the updated slot."
+    fi
+}
+
+load_ota_config
+
+CMD="${1:-latest}"
+case "${CMD}" in
+    -h|--help)
+        usage
+        exit 0
+        ;;
+    status)
+        echo "Installed OS version: $(get_local_version)"
+        echo "OTA_ENABLED=${OTA_ENABLED}"
+        echo "OTA_MANIFEST_URL=${OTA_MANIFEST_URL}"
+        echo "OTA_AUTO_REBOOT=${OTA_AUTO_REBOOT}"
+        echo ""
+        exec rauc status --detailed
+        ;;
+    check)
+        run_manifest_ota "check"
+        ;;
+    latest)
+        run_manifest_ota "manual"
+        ;;
+    auto)
+        if [ "${OTA_ENABLED}" != "true" ]; then
+            echo "Automatic OTA disabled via ${BOOT_CONF} (OTA_ENABLED=${OTA_ENABLED})."
+            exit 0
+        fi
+        run_manifest_ota "auto"
+        ;;
     http://*|https://*)
-        TMP_BUNDLE="/tmp/haos-ota-update.raucb"
-        echo "Downloading OTA bundle from ${SRC}..."
-        curl -fSL --progress-bar -o "${TMP_BUNDLE}" "${SRC}"
-        BUNDLE="${TMP_BUNDLE}"
+        download_and_install_url "${CMD}" ""
+        echo "OTA installation succeeded. Run 'reboot' to switch to the updated slot."
         ;;
     *)
-        if [ ! -f "${SRC}" ]; then
-            echo "ERROR: Bundle file not found: ${SRC}" >&2
+        if [ ! -f "${CMD}" ]; then
+            echo "ERROR: Unknown command or bundle file not found: ${CMD}" >&2
+            usage
             exit 1
         fi
-        BUNDLE="${SRC}"
+        install_bundle "${CMD}" ""
+        echo "OTA installation succeeded. Run 'reboot' to switch to the updated slot."
         ;;
 esac
-
-echo "Verifying bundle metadata..."
-rauc info "${BUNDLE}"
-
-echo "Installing OTA bundle (the active system remains untouched until reboot)..."
-rauc install "${BUNDLE}"
-
-echo ""
-echo "OTA installation succeeded. Current RAUC status:"
-rauc status
-echo ""
-echo "Run 'reboot' to switch to the updated slot."
