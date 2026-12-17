@@ -1,6 +1,6 @@
 # Home Assistant OS 18.5 untuk ZTE ZXV10 B860H (`zte-b860h`)
 
-Board overlay Buildroot untuk membangun **Home Assistant OS (HAOS) 18.5** (`aarch64`, Linux `6.18.58`, U-Boot `2026.04`) agar bisa boot di STB **ZTE ZXV10 B860H** (Amlogic S905X / `meson-gxl`).
+Board overlay Buildroot untuk membangun **Home Assistant OS (HAOS) 18.5** (`aarch64`, Linux `6.18.58`, U-Boot `2026.04`) agar bisa boot di STB **ZTE ZXV10 B860H** (Amlogic S905X / `meson-gxl`), lengkap dengan dukungan update OTA `.raucb` (slot A/B).
 
 ## Arsitektur Boot di ZTE B860H
 
@@ -16,31 +16,46 @@ Berdasarkan inspeksi langsung log hardware Armbian di `ArmbianPrintServer Bookwo
 - **Ethernet**: Amlogic S905X internal RMII (`CONFIG_DWMAC_MESON=y`, `CONFIG_MDIO_BUS_MUX_MESON_GXL=y`) aktif langsung di `eth0`.
 - **WiFi Onboard & USB**:
   - STB B860H pada image Armbian terdeteksi memakai chip SDIO **Realtek RTL8189FS / RTL8189FTV** (`8189fs.ko`, signature `0x88f1`) dengan pin reset SDIO `GPIODV_27` (`&sdio_pwrseq` sudah disesuaikan di DTS patch).
-  - Karena `rtl8189fs` tidak ada di mainline Linux 6.18, paket Buildroot out-of-tree `zte-rtl8189fs` (`jwrdegoede/rtl8189ES_linux` commit `13bbdbc7`) sudah ditambahkan bersama `etc/modprobe.d/8189fs.conf` (`rtw_power_mgnt=0 rtw_enusbss=0`).
-  - Varian B860H lain dan dongle WiFi USB juga tercakup: `brcmfmac` + `CONFIG_BRCMFMAC_SDIO=y` (AP6212/AP6330), `r8723bs` (`CONFIG_RTL8723BS=m` + `modprobe.d/r8723bs.conf`), `rtl8xxxu`, `rtw88`, `rtw89`, `rtl8821cu`, `rtl88x2bu`, serta firmware `linux-firmware`.
+  - Karena `rtl8189fs` tidak ada di mainline Linux 6.18, paket Buildroot out-of-tree `zte-rtl8189fs` (`jwrdegoede/rtl8189ES_linux` commit `13bbdbc7`) sudah ditambahkan bersama `usr/lib/modprobe.d/8189fs.conf` (`rtw_power_mgnt=0 rtw_enusbss=0`).
+  - Varian B860H lain dan dongle WiFi USB juga tercakup: `brcmfmac` + `CONFIG_BRCMFMAC_SDIO=y` (AP6212/AP6330), `r8723bs` (`CONFIG_RTL8723BS=m` + `usr/lib/modprobe.d/r8723bs.conf`), `rtl8xxxu`, `rtw88`, `rtw89`, `rtl8821cu`, `rtl88x2bu`, serta firmware `linux-firmware`.
 - **Bluetooth**:
   - Di varian B860H yang memakai chip RTL8189FTV, modul tersebut umumnya WiFi-only (pada log Armbian `hci_uart_bcm` mengalami timeout `0xfc18` karena tidak ada chip BT Broadcom di UART).
-  - Seluruh stack Bluetooth tetap diaktifkan (`BR2_PACKAGE_BLUEZ5_UTILS=y`, `BR2_PACKAGE_BLUETOOTH_RTL8723=y`, `CONFIG_BT_HCIBTUSB*`, `CONFIG_BT_HCIBTSDIO`, `CONFIG_BT_HCIUART_BCM`/`RTL`/`H4`/`3WIRE`, serta firmware BT Broadcom/Realtek/Mediatek/Qualcomm) agar **dongle USB Bluetooth** maupun varian B860H dengan chip combo Broadcom/RTL8723BS langsung berfungsi.
+  - Seluruh stack Bluetooth tetap diaktifkan (`BR2_PACKAGE_BLUEZ5_UTILS=y`, `BR2_PACKAGE_BLUETOOTH_RTL8723=y`, `CONFIG_BT_HCIBTUSB*`, `CONFIG_BT_HCIBTSDIO`, `CONFIG_BT_HCIUART_BCM`/`RTL`/`H4`/`3WIRE`, serta firmware BT) agar **dongle USB Bluetooth** maupun varian B860H dengan chip combo Broadcom/RTL8723BS langsung berfungsi.
+
+## Setup Kunci OTA Permanen (`.raucb`) di GitHub Actions
+
+Agar file `.raucb` dari build-build berikutnya selalu cocok dan dipercaya oleh HAOS yang sudah terpasang di microSD STB:
+
+1. **Tambahkan GitHub Secret**:
+   - Buka repo GitHub → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
+   - Buat secret bernama **`RAUC_KEY_PEM`**, lalu isi dengan isi lengkap file `.ota-keys/key.pem` (file privat yang digenerate lokal dan di-ignore oleh Git — **jangan pernah commit `key.pem` ke repo**).
+   - Sertifikat publik pasangannya sudah tersimpan di `ota/ota-cert.pem` (atau bisa juga diisi ke secret **`RAUC_CERT_PEM`** jika memakai pasangan kunci lain).
+2. **Build ulang & flash sekali image dasar (`.img.xz`)** yang memakai kunci permanen tersebut ke microSD. Mulai saat itu, `/etc/rauc/keyring.pem` di STB sudah mempercayai kunci permanen Anda.
 
 ## Cara Build
 
-Full build HAOS membutuhkan **Linux + Docker + ~45–60 GB disk kosong**.
-
 ### Opsi A — GitHub Actions (Disarankan)
-1. Push folder `haos-b860h/` ke repository GitHub baru.
-2. Buka tab **Actions** → pilih workflow **Build HAOS for ZTE B860H** → klik **Run workflow** (default `haos_ref`: `18.5`).
-3. Setelah selesai, download artifact `haos_zte-b860h-18.5.img.xz`, `.raucb`, dan `SHA256SUMS`.
+1. Pastikan secret `RAUC_KEY_PEM` sudah diisi.
+2. Buka tab **Actions** → pilih **Build HAOS for ZTE B860H** → klik **Run workflow**:
+   - `haos_ref`: versi upstream HAOS (default `18.5`).
+   - `version_suffix`: isi misalnya `1` untuk menghasilkan versi `18.5.1` saat membuat build update OTA.
+   - `publish_release`: centang `true` jika ingin otomatis upload `.img.xz` & `.raucb` ke **GitHub Releases** supaya punya link HTTPS langsung.
 
 ### Opsi B — Build Lokal di Linux / WSL2 + Docker
+Full build HAOS membutuhkan **Linux + Docker + ~45–60 GB disk kosong**:
 ```bash
 chmod +x scripts/apply-overlay.sh scripts/build-local.sh scripts/verify_overlay.py
 ./scripts/build-local.sh
 ```
-Hasil build akan muncul di `operating-system/output/images/haos_zte-b860h-18.5.img.xz`.
 
-## Cara Flash & Menjalankan di STB ZTE B860H
+## Cara Flash Awal & Update OTA di STB ZTE B860H
 
-1. Flash `haos_zte-b860h-18.5.img.xz` ke **microSD (disarankan >= 16 GB Class 10/A1)** atau **USB flash drive** menggunakan Rufus, BalenaEtcher, atau Raspberry Pi Imager.
-2. **Jangan menulis image HAOS langsung ke eMMC internal** (layout partisi HAOS mulai di awal disk dan akan menimpa bootloader Amlogic di eMMC).
-3. Jika STB sebelumnya sudah pernah menjalankan Armbian dari SD/USB, `aml_autoscript` di env U-Boot vendor sudah aktif—cukup colok microSD/USB lalu nyalakan STB. Jika belum pernah multiboot, aktifkan multiboot via metode reset/boot `aml_autoscript` STB B860H sekali.
-4. Untuk debugging boot awal, sambungkan kabel USB-TTL ke header UART STB (`115200 8N1`, `ttyAML0`) atau pantau output HDMI (`tty0`).
+1. **Instalasi Pertama**: Flash `haos_zte-b860h-18.5.img.xz` ke **microSD (>= 16 GB Class 10/A1)** atau **USB flash drive** menggunakan Rufus, BalenaEtcher, atau Raspberry Pi Imager. **Jangan flash ke eMMC internal.**
+2. **Update OTA Selanjutnya (`.raucb`) tanpa format microSD**:
+   Masuk ke shell host HAOS (konsol `ha >` → `login`, atau SSH host port `22222`), lalu jalankan:
+   ```bash
+   haos-ota-update status
+   haos-ota-update https://github.com/agoy507/HAOS_B860H/releases/download/v18.5.1/haos_zte-b860h-18.5.1.raucb
+   reboot
+   ```
+   (Bisa juga pakai path file lokal, misalnya `haos-ota-update /tmp/update.raucb`.)

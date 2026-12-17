@@ -1,0 +1,62 @@
+#!/bin/sh
+set -eu
+
+usage() {
+    cat <<'EOF'
+Usage:
+  haos-ota-update status              Show current RAUC slot and bootloader status
+  haos-ota-update <file-or-https-url> Install a .raucb OTA update bundle to the inactive slot
+EOF
+}
+
+if [ "$#" -ne 1 ]; then
+    usage
+    exit 1
+fi
+
+case "$1" in
+    -h|--help)
+        usage
+        exit 0
+        ;;
+    status)
+        exec rauc status --detailed
+        ;;
+esac
+
+SRC="$1"
+TMP_BUNDLE=""
+cleanup() {
+    if [ -n "${TMP_BUNDLE}" ] && [ -f "${TMP_BUNDLE}" ]; then
+        rm -f "${TMP_BUNDLE}"
+    fi
+}
+trap cleanup EXIT
+
+case "${SRC}" in
+    http://*|https://*)
+        TMP_BUNDLE="/tmp/haos-ota-update.raucb"
+        echo "Downloading OTA bundle from ${SRC}..."
+        curl -fSL --progress-bar -o "${TMP_BUNDLE}" "${SRC}"
+        BUNDLE="${TMP_BUNDLE}"
+        ;;
+    *)
+        if [ ! -f "${SRC}" ]; then
+            echo "ERROR: Bundle file not found: ${SRC}" >&2
+            exit 1
+        fi
+        BUNDLE="${SRC}"
+        ;;
+esac
+
+echo "Verifying bundle metadata..."
+rauc info "${BUNDLE}"
+
+echo "Installing OTA bundle (the active system remains untouched until reboot)..."
+rauc install "${BUNDLE}"
+
+echo ""
+echo "OTA installation succeeded. Current RAUC status:"
+rauc status
+echo ""
+echo "Run 'reboot' to switch to the updated slot."

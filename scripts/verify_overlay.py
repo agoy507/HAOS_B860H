@@ -10,8 +10,10 @@ ROOT = Path(__file__).resolve().parent.parent
 REQUIRED_FILES = [
     ".github/workflows/build-haos-b860h.yml",
     "README.md",
+    "ota/ota-cert.pem",
     "scripts/apply-overlay.sh",
     "scripts/build-local.sh",
+    "scripts/generate-ota-keys.sh",
     "scripts/verify_overlay.py",
     "buildroot-external/configs/zte_b860h_defconfig",
     "buildroot-external/package/zte-rtl8189fs/Config.in",
@@ -25,8 +27,9 @@ REQUIRED_FILES = [
     "buildroot-external/board/zte/b860h/kernel.config",
     "buildroot-external/board/zte/b860h/boot-env.txt",
     "buildroot-external/board/zte/b860h/cmdline.txt",
-    "buildroot-external/board/zte/b860h/rootfs-overlay/etc/modprobe.d/8189fs.conf",
-    "buildroot-external/board/zte/b860h/rootfs-overlay/etc/modprobe.d/r8723bs.conf",
+    "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/modprobe.d/8189fs.conf",
+    "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/modprobe.d/r8723bs.conf",
+    "buildroot-external/board/zte/b860h/rootfs-overlay/usr/sbin/haos-ota-update",
     "buildroot-external/board/zte/b860h/patches/linux/0001-arm64-dts-amlogic-add-zte-b860h.patch",
 ]
 
@@ -36,8 +39,14 @@ def check_files_and_lf(errors):
         p = ROOT / rel
         if not p.is_file():
             errors.append(f"Missing required file: {rel}")
+
+    # /etc/modprobe.d is bind-mounted over by etc-modprobe.d.mount in HAOS
+    shadowed = ROOT / "buildroot-external/board/zte/b860h/rootfs-overlay/etc/modprobe.d"
+    if shadowed.exists():
+        errors.append("rootfs-overlay/etc/modprobe.d is shadowed at runtime; use usr/lib/modprobe.d instead")
+
     for p in sorted(ROOT.rglob("*")):
-        if not p.is_file() or ".git" in p.parts:
+        if not p.is_file() or ".git" in p.parts or ".ota-keys" in p.parts:
             continue
         raw = p.read_bytes()
         if b"\r" in raw:
@@ -72,6 +81,8 @@ def check_defconfig(errors):
         "BR2_PACKAGE_ZTE_RTL8189FS": "y",
         "BR2_PACKAGE_BLUETOOTH_RTL8723": "y",
         "BR2_PACKAGE_BLUEZ5_UTILS": "y",
+        "BR2_PACKAGE_RAUC": "y",
+        "BR2_PACKAGE_RAUC_NETWORK": "y",
         "BR2_PACKAGE_RTL8821CU": "y",
         "BR2_PACKAGE_RTL88X2BU": "y",
         "BR2_PACKAGE_HASSIO_ARCH": "aarch64",
@@ -82,7 +93,6 @@ def check_defconfig(errors):
         if kv.get(k) != expected:
             errors.append(f"zte_b860h_defconfig {k}={kv.get(k)!r}, expected {expected!r}")
 
-    # Verify every $(BR2_EXTERNAL_HAOS_PATH)/board/zte/... or package path exists locally
     for ref in re.findall(r"\$\(BR2_EXTERNAL_HAOS_PATH\)/(board/zte/[^\s\"']+)", text):
         if not (ROOT / "buildroot-external" / ref).exists():
             errors.append(f"Referenced path missing in overlay: buildroot-external/{ref}")
@@ -127,6 +137,23 @@ def check_meta_and_boot(errors):
         errors.append("uboot-boot.ush still hardcodes 'mmc ${devnum}' instead of '${devtype} ${devnum}'")
 
 
+def check_ota_and_workflow(errors):
+    cert = (ROOT / "ota/ota-cert.pem").read_text(encoding="utf-8")
+    if "-----BEGIN CERTIFICATE-----" not in cert or "-----END CERTIFICATE-----" not in cert:
+        errors.append("ota/ota-cert.pem is not a valid PEM certificate")
+    if "PRIVATE KEY" in cert:
+        errors.append("ota/ota-cert.pem must NEVER contain a private key")
+
+    wf = (ROOT / ".github/workflows/build-haos-b860h.yml").read_text(encoding="utf-8")
+    for marker in ("secrets.RAUC_KEY_PEM", "secrets.RAUC_CERT_PEM", "ota/ota-cert.pem"):
+        if marker not in wf:
+            errors.append(f"Workflow missing OTA key handling marker: {marker}")
+
+    gi = (ROOT / ".gitignore").read_text(encoding="utf-8")
+    if ".ota-keys/" not in gi:
+        errors.append(".gitignore must ignore .ota-keys/")
+
+
 def check_wifi_bt_and_patch(errors):
     kcfg = parse_kv(ROOT / "buildroot-external/board/zte/b860h/kernel.config")
     for sym in (
@@ -160,7 +187,6 @@ def check_wifi_bt_and_patch(errors):
     if "+dtb-$(CONFIG_ARCH_MESON) += meson-gxl-s905x-b860h.dtb" not in patch_text:
         errors.append("DTS patch missing Makefile dtb entry for meson-gxl-s905x-b860h.dtb")
 
-    # Validate unified diff hunk line counts
     lines = patch_text.splitlines()
     idx = 0
     while idx < len(lines):
@@ -191,6 +217,7 @@ def main():
     if not errors:
         check_defconfig(errors)
         check_meta_and_boot(errors)
+        check_ota_and_workflow(errors)
         check_wifi_bt_and_patch(errors)
 
     if errors:
@@ -199,7 +226,7 @@ def main():
             print(f"  - {err}")
         return 1
 
-    print(f"ALL CHECKS PASSED ({len(REQUIRED_FILES)} files verified, strict LF, config & patch valid).")
+    print(f"ALL CHECKS PASSED ({len(REQUIRED_FILES)} files verified, strict LF, config, OTA & patch valid).")
     return 0
 
 

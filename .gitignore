@@ -1,4 +1,5 @@
 operating-system/
 dist/
+.ota-keys/
 __pycache__/
 *.pyc

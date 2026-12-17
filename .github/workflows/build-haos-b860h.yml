@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "buildroot-external/**"
+      - "ota/**"
       - "scripts/**"
       - ".github/workflows/build-haos-b860h.yml"
   workflow_dispatch:
@@ -14,6 +15,23 @@ on:
         description: "home-assistant/operating-system tag or branch"
         required: false
         default: "18.5"
+      version_suffix:
+        description: "Optional VERSION_SUFFIX for OTA releases (e.g. 1 -> 18.5.1)"
+        required: false
+        default: ""
+      publish_release:
+        description: "Publish .img.xz and .raucb to GitHub Releases"
+        type: boolean
+        required: false
+        default: false
+      allow_ephemeral_key:
+        description: "Allow throwaway RAUC signing key if RAUC_KEY_PEM secret is unset"
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: write
 
 jobs:
   build:
@@ -47,10 +65,57 @@ jobs:
       - name: Clone upstream HAOS and apply ZTE B860H overlay
         run: bash scripts/apply-overlay.sh operating-system "${{ inputs.haos_ref || '18.5' }}"
 
+      - name: Configure persistent RAUC OTA signing keys
+        env:
+          RAUC_KEY_PEM: ${{ secrets.RAUC_KEY_PEM }}
+          RAUC_CERT_PEM: ${{ secrets.RAUC_CERT_PEM }}
+          ALLOW_EPHEMERAL: ${{ inputs.allow_ephemeral_key || 'false' }}
+        run: |
+          set -euo pipefail
+          if [ -n "${RAUC_KEY_PEM}" ]; then
+            printf '%s\n' "${RAUC_KEY_PEM}" > operating-system/key.pem
+            chmod 600 operating-system/key.pem
+            if [ -n "${RAUC_CERT_PEM}" ]; then
+              printf '%s\n' "${RAUC_CERT_PEM}" > operating-system/cert.pem
+            elif [ -f "ota/ota-cert.pem" ]; then
+              cp "ota/ota-cert.pem" operating-system/cert.pem
+            else
+              echo "ERROR: RAUC_KEY_PEM is set, but neither RAUC_CERT_PEM secret nor ota/ota-cert.pem exists." >&2
+              exit 1
+            fi
+            chmod 644 operating-system/cert.pem
+            KEY_PUB="$(openssl pkey -in operating-system/key.pem -pubout | openssl sha256)"
+            CERT_PUB="$(openssl x509 -in operating-system/cert.pem -pubkey -noout | openssl sha256)"
+            if [ "${KEY_PUB}" != "${CERT_PUB}" ]; then
+              echo "ERROR: RAUC_KEY_PEM does not match RAUC_CERT_PEM / ota/ota-cert.pem!" >&2
+              exit 1
+            fi
+            echo "Persistent RAUC signing key verified:"
+            openssl x509 -in operating-system/cert.pem -noout -subject -fingerprint -sha256
+          elif [ "${ALLOW_EPHEMERAL}" = "true" ]; then
+            echo "::warning::RAUC_KEY_PEM secret is not set; using ephemeral self-signed key (future .raucb updates will NOT verify against this build)."
+          else
+            echo "::error::RAUC_KEY_PEM secret is not set. Add RAUC_KEY_PEM (and optionally RAUC_CERT_PEM) in Repo Settings -> Secrets and variables -> Actions, then re-run." >&2
+            exit 1
+          fi
+
+      - name: Apply optional VERSION_SUFFIX for OTA version bump
+        env:
+          VERSION_SUFFIX: ${{ inputs.version_suffix || '' }}
+        run: |
+          if [ -n "${VERSION_SUFFIX}" ]; then
+            sed -i "s/^VERSION_SUFFIX=.*/VERSION_SUFFIX=\"${VERSION_SUFFIX}\"/" operating-system/buildroot-external/meta
+            grep '^VERSION_' operating-system/buildroot-external/meta
+          fi
+
       - name: Build HAOS zte_b860h image
         run: |
           cd operating-system
           ./scripts/enter.sh make zte_b860h
+
+      - name: Clean up RAUC private key from workspace
+        if: always()
+        run: rm -f operating-system/key.pem operating-system/cert.pem
 
       - name: Prepare release artifacts and checksums
         run: |
@@ -63,6 +128,23 @@ jobs:
       - name: Upload HAOS B860H artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: haos-zte-b860h-${{ inputs.haos_ref || '18.5' }}
+          name: haos-zte-b860h-${{ inputs.haos_ref || '18.5' }}${{ inputs.version_suffix && format('.{0}', inputs.version_suffix) || '' }}
           path: dist/*
           retention-days: 14
+
+      - name: Publish GitHub Release for OTA download
+        if: ${{ inputs.publish_release == true }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          HAOS_REF: ${{ inputs.haos_ref || '18.5' }}
+          VERSION_SUFFIX: ${{ inputs.version_suffix || '' }}
+        run: |
+          TAG="v${HAOS_REF}"
+          if [ -n "${VERSION_SUFFIX}" ]; then
+            TAG="${TAG}.${VERSION_SUFFIX}"
+          fi
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/* --clobber
+          else
+            gh release create "${TAG}" dist/* --title "HAOS ZTE B860H ${TAG#v}" --notes "Custom HAOS ${TAG#v} build for ZTE ZXV10 B860H (MBR SD/USB + RAUC OTA)."
+          fi

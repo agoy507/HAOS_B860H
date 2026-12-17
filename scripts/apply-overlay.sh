@@ -33,4 +33,17 @@ if ! grep -Fqx "${RTL8189FS_SOURCE}" "${CONFIG_IN}"; then
 fi
 
 chmod +x "${TARGET_DIR}/buildroot-external/board/zte/b860h/haos-hook.sh"
+chmod +x "${TARGET_DIR}/buildroot-external/board/zte/b860h/rootfs-overlay/usr/sbin/haos-ota-update"
+
+# Copy persistent local OTA signing keys if present (for local builds)
+if [[ -f "${REPO_ROOT}/.ota-keys/key.pem" ]]; then
+  cp "${REPO_ROOT}/.ota-keys/key.pem" "${TARGET_DIR}/key.pem"
+  chmod 600 "${TARGET_DIR}/key.pem"
+  if [[ -f "${REPO_ROOT}/.ota-keys/cert.pem" ]]; then
+    cp "${REPO_ROOT}/.ota-keys/cert.pem" "${TARGET_DIR}/cert.pem"
+  elif [[ -f "${REPO_ROOT}/ota/ota-cert.pem" ]]; then
+    cp "${REPO_ROOT}/ota/ota-cert.pem" "${TARGET_DIR}/cert.pem"
+  fi
+fi
+
 echo "Overlay applied successfully."
