@@ -33,6 +33,10 @@ REQUIRED_FILES = [
     "buildroot-external/board/zte/b860h/rootfs-overlay/usr/sbin/haos-ota-update",
     "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/systemd/system/haos-ota-update.service",
     "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/systemd/system/haos-ota-update.timer",
+    "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/systemd/system/systemd-time-wait-sync.service.d/timeout.conf",
+    "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/systemd/system/haos-supervisor.service.d/90-b860h-timesync.conf",
+    "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/systemd/system/haos-timesync-supervisor-sync.path",
+    "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/systemd/system/haos-timesync-supervisor-sync.service",
     "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/systemd/system-preset/80-haos-ota.preset",
     "buildroot-external/board/zte/b860h/patches/linux/0001-arm64-dts-amlogic-add-zte-b860h.patch",
 ]
@@ -167,6 +171,8 @@ def check_ota_and_workflow(errors):
     preset = (ROOT / "buildroot-external/board/zte/b860h/rootfs-overlay/usr/lib/systemd/system-preset/80-haos-ota.preset").read_text(encoding="utf-8")
     if "enable haos-ota-update.timer" not in preset:
         errors.append("80-haos-ota.preset must enable haos-ota-update.timer")
+    if "enable haos-timesync-supervisor-sync.path" not in preset:
+        errors.append("80-haos-ota.preset must enable haos-timesync-supervisor-sync.path")
 
     wf = (ROOT / ".github/workflows/build-haos-b860h.yml").read_text(encoding="utf-8")
     for marker in (

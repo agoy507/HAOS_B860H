@@ -21,6 +21,8 @@ Berdasarkan inspeksi langsung log hardware Armbian di `ArmbianPrintServer Bookwo
 - **Bluetooth**:
   - Di varian B860H yang memakai chip RTL8189FTV, modul tersebut umumnya WiFi-only (pada log Armbian `hci_uart_bcm` mengalami timeout `0xfc18` karena tidak ada chip BT Broadcom di UART).
   - Seluruh stack Bluetooth tetap diaktifkan (`BR2_PACKAGE_BLUEZ5_UTILS=y`, `BR2_PACKAGE_BLUETOOTH_RTL8723=y`, `CONFIG_BT_HCIBTUSB*`, `CONFIG_BT_HCIBTSDIO`, `CONFIG_BT_HCIUART_BCM`/`RTL`/`H4`/`3WIRE`, serta firmware BT) agar **dongle USB Bluetooth** maupun varian B860H dengan chip combo Broadcom/RTL8723BS langsung berfungsi.
+- **RTC & Sinkronisasi Waktu Boot Awal**:
+  - STB ZTE B860H tidak memiliki baterai RTC, sehingga boot pertama dari image baru dimulai dari tanggal build. Overlay ini memperpanjang batas tunggu `systemd-time-wait-sync` ke `90s` dan menyertakan `haos-timesync-supervisor-sync.path`/`.service` untuk me-restart `haos-supervisor.service` sekali bila NTP baru sinkron setelah Supervisor terlanjur menyala, mencegah deadlock SSL/DNS saat onboarding.
 
 ## Server Update OTA Otomatis (GitHub Releases + STB Timer)
 

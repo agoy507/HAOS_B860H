@@ -1,0 +1,6 @@
+[Unit]
+Description=Restart haos-supervisor once if NTP synchronized after it started
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'systemctl stop haos-timesync-supervisor-sync.path || true; if [ -f /run/haos-supervisor-started-unsynced ]; then rm -f /run/haos-supervisor-started-unsynced; systemctl try-restart haos-supervisor.service; fi'

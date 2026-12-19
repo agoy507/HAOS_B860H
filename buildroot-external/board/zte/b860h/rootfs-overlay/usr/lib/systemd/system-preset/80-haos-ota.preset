@@ -1,1 +1,2 @@
 enable haos-ota-update.timer
+enable haos-timesync-supervisor-sync.path

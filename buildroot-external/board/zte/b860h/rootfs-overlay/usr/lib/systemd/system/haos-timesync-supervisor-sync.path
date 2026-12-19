@@ -1,0 +1,9 @@
+[Unit]
+Description=Watch for NTP synchronization after haos-supervisor startup
+After=haos-supervisor.service
+
+[Path]
+PathExists=/run/systemd/timesync/synchronized
+
+[Install]
+WantedBy=multi-user.target
